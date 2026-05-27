@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>1학년 학급별 진도표 관리</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f3f4f6;
+        }
+        /* 입력창 포커스 시 그림자 효과 부드럽게 */
+        input[type="text"] {
+            transition: all 0.2s ease-in-out;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 text-gray-800">
+
+    <div class="max-w-7xl mx-auto">
+        <!-- 상단 헤더 영역 -->
+        <header class="mb-8 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+            <div>
+                <h1 class="text-2xl md:text-3xl font-bold text-gray-800 flex items-center">
+                    <i class="fas fa-chalkboard-teacher text-blue-500 mr-3"></i>
+                    1학년 진도표 관리 대시보드
+                </h1>
+                <p class="text-gray-500 mt-2 text-sm md:text-base">각 반별 담당 과목의 수업 진도와 완료 여부를 체크하세요.</p>
+            </div>
+            
+            <!-- 동기화 상태 표시 (Firebase) -->
+            <div id="auth-status" class="inline-flex items-center text-sm px-4 py-2 rounded-full font-medium bg-gray-100 text-gray-600 self-start sm:self-auto transition-colors duration-300">
+                <i id="status-icon" class="fas fa-spinner fa-spin mr-2"></i>
+                <span id="status-text">서버 연결 중...</span>
+            </div>
+        </header>
+
+        <!-- 학급 카드 그리드 영역 -->
+        <div id="grid-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            <!-- 자바스크립트를 통해 동적으로 카드가 렌더링 됩니다. -->
+        </div>
+    </div>
+
+    <!-- Firebase 및 앱 로직 -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- 1. 학급 및 과목 설정 ---
+        const classConfig = [
+            { id: '1', title: '1학년 1반', subjects: ['도덕'] },
+            { id: '2', title: '1학년 2반', subjects: ['도덕'] },
+            { id: '3', title: '1학년 3반', subjects: ['도덕'] },
+            { id: '4', title: '1학년 4반', subjects: ['도덕'] },
+            { id: '5', title: '1학년 5반', subjects: ['도덕', '진로탐색'] },
+            { id: '6', title: '1학년 6반', subjects: ['도덕', '진로탐색'] },
+            { id: '7', title: '1학년 7반', subjects: ['도덕', '진로탐색'] },
+            { id: '8', title: '1학년 8반', subjects: ['도덕'] },
+            { id: 'theme1', title: '주제선택 (1기)', subjects: ['딜레마로 성찰하기'] },
+            { id: 'theme2', title: '주제선택 (2기)', subjects: ['딜레마로 성찰하기'] }
+        ];
+
+        const subjectStyles = {
+            '도덕': {
+                wrapper: 'bg-blue-50 border-blue-200',
+                badge: 'bg-blue-100 text-blue-700 border border-blue-300',
+                focusRing: 'focus:ring-blue-300 focus:border-blue-400',
+                toggle: 'peer-checked:bg-blue-500 peer-focus:ring-blue-300',
+                icon: 'fa-book-open'
+            },
+            '딜레마로 성찰하기': {
+                wrapper: 'bg-green-50 border-green-200',
+                badge: 'bg-green-100 text-green-700 border border-green-300',
+                focusRing: 'focus:ring-green-300 focus:border-green-400',
+                toggle: 'peer-checked:bg-green-500 peer-focus:ring-green-300',
+                icon: 'fa-lightbulb'
+            },
+            '진로탐색': {
+                wrapper: 'bg-orange-50 border-orange-200',
+                badge: 'bg-orange-100 text-orange-700 border border-orange-300',
+                focusRing: 'focus:ring-orange-300 focus:border-orange-400',
+                toggle: 'peer-checked:bg-orange-500 peer-focus:ring-orange-300',
+                icon: 'fa-compass'
+            }
+        };
+
+        let appState = {}; // 로컬 상태 저장소
+
+        // --- 2. UI 렌더링 함수 ---
+        function renderUI() {
+            const container = document.getElementById('grid-container');
+            let html = '';
+
+            classConfig.forEach(cls => {
+                html += `
+                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden hover:shadow-md transition-shadow">
+                    <div class="bg-gray-800 px-5 py-3 flex justify-between items-center">
+                        <h2 class="text-xl font-bold text-white tracking-wide">${cls.title}</h2>
+                        <i class="fas ${cls.id.startsWith('theme') ? 'fa-puzzle-piece' : 'fa-users'} text-gray-400"></i>
+                    </div>
+                    <div class="p-5 space-y-5">
+                `;
+
+                cls.subjects.forEach(subject => {
+                    const id = `${cls.id}_${subject}`;
+                    const styles = subjectStyles[subject];
+                    
+                    html += `
+                        <div id="wrapper-${id}" class="border-2 rounded-xl p-4 transition-opacity duration-300 ${styles.wrapper}">
+                            <div class="flex items-center justify-between mb-3 border-b border-gray-200/50 pb-2">
+                                <span class="px-3 py-1 text-sm font-bold rounded-lg flex items-center shadow-sm ${styles.badge}">
+                                    <i class="fas ${styles.icon} mr-2"></i> ${subject}
+                                </span>
+                                
+                                <button data-action="add-lesson" data-subject="${id}" class="text-xs px-2 py-1 bg-white border border-gray-300 rounded hover:bg-gray-50 text-gray-600 font-medium transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-gray-200">
+                                    <i class="fas fa-plus mr-1"></i>차시 추가
+                                </button>
+                            </div>
+                            
+                            <!-- 동적 차시 리스트가 렌더링되는 컨테이너 -->
+                            <div id="lesson-list-${id}" class="space-y-2">
+                            </div>
+                        </div>
+                    `;
+                });
+
+                html += `</div></div>`;
+            });
+            container.innerHTML = html;
+        }
+
+        // 특정 과목의 차시 목록만 다시 렌더링하는 함수
+        function renderLessons(subjectId) {
+            const listContainer = document.getElementById(`lesson-list-${subjectId}`);
+            if (!listContainer) return;
+            
+            const subjectName = subjectId.split('_')[1];
+            const styles = subjectStyles[subjectName];
+            const lessons = appState[subjectId] || [{ text: '', checked: false }];
+            
+            let html = '';
+            lessons.forEach((lesson, index) => {
+                const isChecked = lesson.checked;
+                html += `
+                    <div class="flex items-center gap-2 group">
+                        <input type="text" 
+                            placeholder="진도 입력 (예: 1단원 3차시)" 
+                            data-subject="${subjectId}" 
+                            data-index="${index}"
+                            data-action="update-text" 
+                            value="${lesson.text || ''}"
+                            class="w-full text-base lg:text-lg p-2 bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 transition-all ${styles.focusRing} ${isChecked ? 'line-through text-gray-400 bg-gray-50' : ''}">
+                        
+                        <label class="inline-flex items-center cursor-pointer shrink-0">
+                            <input type="checkbox" class="sr-only peer" data-subject="${subjectId}" data-index="${index}" data-action="update-check" ${isChecked ? 'checked' : ''}>
+                            <div class="relative w-10 h-5 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all ${styles.toggle}"></div>
+                        </label>
+
+                        <button data-action="delete-lesson" data-subject="${subjectId}" data-index="${index}" class="shrink-0 text-gray-300 hover:text-red-500 w-8 h-8 flex justify-center items-center rounded-full hover:bg-red-50 transition-colors focus:outline-none" title="차시 삭제">
+                            <i class="fas fa-trash-alt text-sm"></i>
+                        </button>
+                    </div>
+                `;
+            });
+            listContainer.innerHTML = html;
+        }
+
+        // 전체 차시 렌더링 (초기 로드용)
+        function renderAllLessons() {
+            classConfig.forEach(cls => {
+                cls.subjects.forEach(subject => {
+                    renderLessons(`${cls.id}_${subject}`);
+                });
+            });
+        }
+
+        // --- 3. 이벤트 리스너 등록 ---
+        function setupEventListeners() {
+            const container = document.getElementById('grid-container');
+
+            // 버튼 클릭 처리 (차시 추가 / 삭제)
+            container.addEventListener('click', (e) => {
+                const btn = e.target.closest('button');
+                if (!btn) return;
+
+                const action = btn.dataset.action;
+                const subjectId = btn.dataset.subject;
+
+                if (action === 'add-lesson') {
+                    if (!appState[subjectId]) appState[subjectId] = [{ text: '', checked: false }];
+                    appState[subjectId].push({ text: '', checked: false });
+                    renderLessons(subjectId);
+                    triggerSave();
+                } else if (action === 'delete-lesson') {
+                    const index = parseInt(btn.dataset.index, 10);
+                    appState[subjectId].splice(index, 1);
+                    
+                    // 모두 삭제되었을 때 기본 빈 입력창 1개 유지
+                    if (appState[subjectId].length === 0) {
+                        appState[subjectId].push({ text: '', checked: false });
+                    }
+                    renderLessons(subjectId);
+                    triggerSave();
+                }
+            });
+
+            // 텍스트 입력 처리
+            container.addEventListener('input', (e) => {
+                if (e.target.dataset.action === 'update-text') {
+                    const subjectId = e.target.dataset.subject;
+                    const index = parseInt(e.target.dataset.index, 10);
+                    
+                    if (!appState[subjectId]) appState[subjectId] = [{ text: '', checked: false }];
+                    appState[subjectId][index].text = e.target.value;
+                    triggerSave();
+                }
+            });
+
+            // 체크박스 완료 처리
+            container.addEventListener('change', (e) => {
+                if (e.target.dataset.action === 'update-check') {
+                    const subjectId = e.target.dataset.subject;
+                    const index = parseInt(e.target.dataset.index, 10);
+                    const isChecked = e.target.checked;
+                    
+                    if (!appState[subjectId]) appState[subjectId] = [{ text: '', checked: false }];
+                    appState[subjectId][index].checked = isChecked;
+                    
+                    // 취소선 시각적 업데이트를 위해 해당 과목 목록 리렌더링
+                    renderLessons(subjectId);
+                    triggerSave();
+                }
+            });
+        }
+
+        // --- 4. Firebase 연동 및 상태 관리 ---
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'progress-board-app';
+        let currentUser = null;
+        let db = null;
+        let unsubscribeSnapshot = null;
+        let debounceTimer = null;
+
+        function updateStatus(message, type) {
+            const statusEl = document.getElementById('auth-status');
+            const iconEl = document.getElementById('status-icon');
+            const textEl = document.getElementById('status-text');
+
+            textEl.textContent = message;
+            statusEl.className = 'inline-flex items-center text-sm px-4 py-2 rounded-full font-medium transition-colors duration-300 self-start sm:self-auto ';
+            
+            if (type === 'loading' || type === 'syncing') {
+                statusEl.classList.add('bg-yellow-100', 'text-yellow-800');
+                iconEl.className = 'fas fa-spinner fa-spin mr-2';
+            } else if (type === 'success') {
+                statusEl.classList.add('bg-green-100', 'text-green-800');
+                iconEl.className = 'fas fa-cloud-check mr-2';
+            } else if (type === 'error') {
+                statusEl.classList.add('bg-gray-100', 'text-gray-600');
+                iconEl.className = 'fas fa-info-circle mr-2';
+            }
+        }
+
+        function triggerSave() {
+            if (currentUser && db) {
+                updateStatus("저장 중...", "syncing");
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(async () => {
+                    try {
+                        const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'class_progress', 'board_data');
+                        await setDoc(docRef, appState, { merge: true });
+                        updateStatus("모든 진도 저장됨", "success");
+                    } catch (error) {
+                        console.error("Save error:", error);
+                        updateStatus("저장 실패 (오프라인 모드)", "error");
+                    }
+                }, 1000);
+            }
+        }
+
+        function loadDataFromFirestore() {
+            const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'class_progress', 'board_data');
+            
+            unsubscribeSnapshot = onSnapshot(docRef, (docSnap) => {
+                if (docSnap.exists()) {
+                    let data = docSnap.data();
+                    
+                    // 기존 데이터(객체형)를 새로운 다중 차시(배열형)로 호환성 변환 (마이그레이션)
+                    for (let key in data) {
+                        if (data[key] && !Array.isArray(data[key])) {
+                            data[key] = [data[key]];
+                        }
+                    }
+
+                    appState = { ...appState, ...data };
+                    
+                    // DOM 업데이트 (입력 중인 포커스 보호)
+                    classConfig.forEach(cls => {
+                        cls.subjects.forEach(subject => {
+                            const subjectId = `${cls.id}_${subject}`;
+                            const listContainer = document.getElementById(`lesson-list-${subjectId}`);
+                            if (!listContainer) return;
+
+                            const lessons = appState[subjectId] || [{ text: '', checked: false }];
+                            const domRows = listContainer.children;
+                            
+                            // 차시 갯수가 달라졌으면 통째로 리렌더링
+                            if (domRows.length !== lessons.length) {
+                                renderLessons(subjectId);
+                                return;
+                            }
+
+                            // 갯수가 같으면 값만 업데이트 (포커스 유지)
+                            lessons.forEach((lesson, index) => {
+                                const input = listContainer.querySelector(`input[data-action="update-text"][data-index="${index}"]`);
+                                const checkbox = listContainer.querySelector(`input[data-action="update-check"][data-index="${index}"]`);
+                                
+                                if (input && document.activeElement !== input) {
+                                    input.value = lesson.text || '';
+                                    if (lesson.checked) {
+                                        input.classList.add('line-through', 'text-gray-400', 'bg-gray-50');
+                                    } else {
+                                        input.classList.remove('line-through', 'text-gray-400', 'bg-gray-50');
+                                    }
+                                }
+                                if (checkbox) {
+                                    checkbox.checked = lesson.checked || false;
+                                }
+                            });
+                        });
+                    });
+                }
+            }, (error) => {
+                console.error("Load error:", error);
+                updateStatus("오프라인 모드", "error");
+            });
+        }
+
+        // 초기화
+        renderUI();
+        renderAllLessons();
+        setupEventListeners();
+
+        // Firebase 접속 환경일 때만 클라우드 연동 활성화
+        if (firebaseConfig) {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            db = getFirestore(app);
+
+            const initAuth = async () => {
+                try {
+                    const token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+                    if (token) {
+                        await signInWithCustomToken(auth, token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (e) {
+                    console.error("Auth error", e);
+                    updateStatus("로컬 저장 모드", "error");
+                }
+            };
+            initAuth();
+
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUser = user;
+                    updateStatus("클라우드 연동됨", "success");
+                    loadDataFromFirestore();
+                } else {
+                    currentUser = null;
+                    if (unsubscribeSnapshot) unsubscribeSnapshot();
+                }
+            });
+        } else {
+            updateStatus("로컬 단독 실행 중", "error"); // 일반적인 환경에서 바로 실행할 때 표시
+        }
+    </script>
+</body>
+</html>
